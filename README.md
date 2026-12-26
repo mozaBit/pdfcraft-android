@@ -1,5 +1,6 @@
 > **Unofficial build.** A personal fork of [artcraft-android/pdfcraft-android](https://github.com/artcraft-android/pdfcraft-android)
-> 0.0.7-beta with one fix: Read Aloud now finds the text-to-speech engines installed on the phone.
+> 0.0.7-beta with two changes: Read Aloud finds the text-to-speech engines installed on the phone, and reads each
+> paragraph in its own language.
 > It installs next to the original, under its own id (`io.github.mozabit.pdfcraft`) and its own key.
 
 <p align="center">
