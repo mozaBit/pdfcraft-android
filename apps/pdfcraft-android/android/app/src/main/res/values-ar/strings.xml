@@ -336,6 +336,7 @@
     <string name="read_aloud_forward_15">تقديم ١٥ ثانية</string>
     <string name="read_aloud_voice">الصوت</string>
     <string name="read_aloud_choose_language">اختيار اللغة</string>
+    <string name="read_aloud_auto_language">تلقائي</string>
     <string name="read_aloud_voice_settings">إعدادات الصوت</string>
     <string name="voice_record_comment">تسجيل تعليق صوتي</string>
     <string name="voice_mic_failed">تعذّر تشغيل الميكروفون. قد يستخدمه تطبيق آخر.</string>

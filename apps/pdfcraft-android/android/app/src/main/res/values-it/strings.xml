@@ -473,6 +473,7 @@
     <string name="read_aloud_forward_15">Avanti di 15 secondi</string>
     <string name="read_aloud_voice">Voce</string>
     <string name="read_aloud_choose_language">Scegli lingua</string>
+    <string name="read_aloud_auto_language">Automatico</string>
     <string name="read_aloud_voice_settings">Impostazioni vocali</string>
 
     <!-- ================================================================ -->

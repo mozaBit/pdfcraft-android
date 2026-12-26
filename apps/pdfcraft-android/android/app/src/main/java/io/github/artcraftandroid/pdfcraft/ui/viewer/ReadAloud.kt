@@ -76,10 +76,12 @@ import io.github.artcraftandroid.pdfcraft.ui.LucideIcons
 import io.github.artcraftandroid.pdfcraft.ui.OpenDocument
 import io.github.artcraftandroid.pdfcraft.ui.PdfSheet
 import io.github.artcraftandroid.pdfcraft.ui.pdfColors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -122,12 +124,63 @@ class ReadAloud(
         private set
 
     /** The languages the phone's voice can read, by name. */
-    fun languages(): List<Locale> = runCatching { tts.availableLanguages.orEmpty().sortedBy { it.getDisplayName(Locale.getDefault()) } }.getOrDefault(emptyList())
+    fun languages(): List<Locale> = (languagesOf(tts) + others.keys).sortedBy { it.getDisplayName(Locale.getDefault()) }
+
+    private fun languagesOf(t: TextToSpeech): List<Locale> = runCatching { t.availableLanguages.orEmpty().toList() }.getOrDefault(emptyList())
+
+    /** Languages the phone's chosen voice lacks, each with another installed voice that has it. */
+    private var others: Map<Locale, TextToSpeech> = emptyMap()
+    /** Every other voice opened, to be closed with this one. */
+    private val opened = mutableListOf<TextToSpeech>()
+    /** The voice speaking now. */
+    private var voice: TextToSpeech? = null
+    private var stopped = false
+
+    private fun voiceFor(locale: Locale): TextToSpeech {
+        if (languageIndex(languagesOf(tts), locale) >= 0) return tts
+        val langs = others.keys.toList()
+        return langs.getOrNull(languageIndex(langs, locale))?.let { others[it] } ?: tts
+    }
+
+    /** Open the phone's other voices and note the languages only they have; a slow one is left out. */
+    private suspend fun openOthers() {
+        val main = runCatching { tts.defaultEngine }.getOrNull()
+        val names = runCatching { tts.engines.map { it.name } }.getOrDefault(emptyList()).filter { it != main }
+        val found = LinkedHashMap<Locale, TextToSpeech>()
+        val ready = names.map { name ->
+            val done = CompletableDeferred<Boolean>()
+            val t = TextToSpeech(prefsCtx, { done.complete(it == TextToSpeech.SUCCESS) }, name)
+            opened += t
+            t to done
+        }
+        val limit = android.os.SystemClock.elapsedRealtime() + OTHER_VOICES_MS
+        for ((t, done) in ready) {
+            val left = (limit - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)
+            if (withTimeoutOrNull(left) { done.await() } != true) continue
+            t.setOnUtteranceProgressListener(listener)
+            t.setSpeechRate(speed)
+            for (l in languagesOf(t)) {
+                if (languageIndex(languagesOf(tts), l) < 0 && languageIndex(found.keys.toList(), l) < 0) found[l] = t
+            }
+        }
+        others = found
+    }
+
+    /** Each paragraph is read in the language it is written in, when the phone's voice has it. */
+    var autoLanguage by mutableStateOf(true)
+        private set
+
+    /** Tell the language of each paragraph from now on (remembered). */
+    fun chooseAutoLanguage() {
+        autoLanguage = true
+        prefs(prefsCtx).edit().putString("lang", AUTO_LANGUAGE).apply()
+        if (playing) speakCurrent()
+    }
 
     /** Read in [locale] from now on (remembered), going on from where the voice is. */
     fun chooseLanguage(locale: Locale) {
+        autoLanguage = false
         language = locale
-        tts.language = locale
         prefs(prefsCtx).edit().putString("lang", locale.toLanguageTag()).apply()
         if (playing) speakCurrent()
     }
@@ -140,6 +193,8 @@ class ReadAloud(
 
     private val prefsCtx = context.applicationContext
     private var blocks: List<ReadingBlock> = emptyList()
+    /** The language each of [blocks] is written in; null where it can't be told. */
+    private var blockLanguages: List<Locale?> = emptyList()
     private var index = 0
     /** Where in the current paragraph the voice is (characters), and where its utterance began. */
     private var offset = 0
@@ -153,10 +208,13 @@ class ReadAloud(
                 return@launch
             }
             ready = true
-            // the language chosen before (Voice), else the phone's
-            tts.language = prefs(prefsCtx).getString("lang", null)?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
-            language = tts.language ?: Locale.getDefault()
+            // the language chosen before (Voice), else each paragraph's own, starting from the phone's
+            val chosen = prefs(prefsCtx).getString("lang", null)?.takeIf { it != AUTO_LANGUAGE }
+            autoLanguage = chosen == null
+            language = chosen?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
             tts.setSpeechRate(speed)
+            openOthers()
+            if (stopped) return@launch
             loadPage(page)
             placeStart()
             play()
@@ -173,7 +231,11 @@ class ReadAloud(
                 (0 until doc.pageCount).sumOf { p -> countWords(runCatching { engine.session.pagePlainText(doc.id, p.toUInt()) }.getOrDefault("")) }
             }
         }
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        tts.setOnUtteranceProgressListener(listener)
+    }
+
+    private val listener: UtteranceProgressListener
+        get() = object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
 
             @Deprecated("Deprecated in Java")
@@ -195,8 +257,7 @@ class ReadAloud(
                     if (index < blocks.size) speakCurrent() else nextPage()
                 }
             }
-        })
-    }
+        }
 
     private fun utteranceFor() = "p$page-$index-$base"
 
@@ -205,6 +266,10 @@ class ReadAloud(
         index = 0
         offset = 0
         blocks = withContext(Dispatchers.Default) { runCatching { engine.session.readingBlocks(doc.id, p.toUInt()) }.getOrDefault(emptyList()) }
+        blockLanguages = withContext(Dispatchers.Default) {
+            val langs = languages()
+            blocks.map { detectLanguage(prefsCtx, it.text, langs) }
+        }
         if (doc.viewer.currentPage != p) doc.viewer.goToPage(p)
     }
 
@@ -252,7 +317,16 @@ class ReadAloud(
             wordRects = emptyList()
             follow(rects)
         }
-        tts.speak(block.text.substring(base), TextToSpeech.QUEUE_FLUSH, null, utteranceFor())
+        if (autoLanguage) {
+            // a paragraph too short to tell keeps the language before it
+            val l = blockLanguages.getOrNull(index)
+            if (l != null) language = l
+        }
+        val v = voiceFor(language)
+        if (v !== voice) voice?.stop()
+        voice = v
+        v.language = language
+        v.speak(block.text.substring(base), TextToSpeech.QUEUE_FLUSH, null, utteranceFor())
     }
 
     /** The word the voice is on, from characters [start] to [end] of the paragraph. */
@@ -289,7 +363,7 @@ class ReadAloud(
 
     fun pause() {
         playing = false
-        tts.stop()
+        voice?.stop()
     }
 
     /**
@@ -298,7 +372,7 @@ class ReadAloud(
      */
     fun skip(forward: Boolean) {
         scope.launch {
-            tts.stop()
+            voice?.stop()
             var words = (15f * WORDS_PER_MINUTE / 60f * speed).roundToInt().coerceAtLeast(1)
             if (forward) {
                 while (words > 0) {
@@ -354,22 +428,25 @@ class ReadAloud(
 
     fun setRate(r: Float) {
         speed = r
-        tts.setSpeechRate(r)
+        (opened + tts).forEach { it.setSpeechRate(r) }
         prefs(prefsCtx).edit().putFloat("speed", r).apply()
         if (playing) speakCurrent()
     }
 
     fun stop() {
         playing = false
+        stopped = true
         // keep the place for next time (the reference offers to resume); a finished reading starts
         // over at the beginning next time, as the reference's does
         if (key.isNotEmpty()) {
             val (p, i, o) = if (finished) START_OVER else Triple(page, index, offset)
             prefs(prefsCtx).edit().putString("pos:$key", "$p,$i,$o").apply()
         }
-        runCatching {
-            tts.stop()
-            tts.shutdown()
+        (opened + tts).forEach {
+            runCatching {
+                it.stop()
+                it.shutdown()
+            }
         }
         blockRects = emptyList()
         wordRects = emptyList()
@@ -624,10 +701,11 @@ private fun LanguageSheet(r: ReadAloud, onVoiceSettings: () -> Unit, onDismiss: 
     val c = pdfColors
     val langs = remember { r.languages() }
     // opened at the language in use (a couple of rows above it showing)
-    val current = remember(langs, r.language) { languageIndex(langs, r.language) }
+    val current = remember(langs, r.language, r.autoLanguage) { if (r.autoLanguage) -1 else languageIndex(langs, r.language) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (current - 2).coerceAtLeast(0))
     io.github.artcraftandroid.pdfcraft.ui.PdfSheet(onDismiss = onDismiss, dim = true) {
         io.github.artcraftandroid.pdfcraft.ui.SheetTitle(stringResource(R.string.read_aloud_choose_language))
+        io.github.artcraftandroid.pdfcraft.ui.SheetRow(null, stringResource(R.string.read_aloud_auto_language), { r.chooseAutoLanguage(); onDismiss() }, checked = r.autoLanguage)
         androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
             items(langs.size) { i ->
                 val l = langs[i]
@@ -649,6 +727,41 @@ internal fun languageIndex(langs: List<Locale>, current: Locale): Int {
     fun Locale.place() = runCatching { isO3Country }.getOrDefault(country).uppercase(Locale.ROOT)
     val exact = langs.indexOfFirst { it.lang() == current.lang() && it.place() == current.place() }
     return if (exact >= 0) exact else langs.indexOfFirst { it.lang() == current.lang() }
+}
+
+/** What the "lang" setting holds when the language is told from the text. */
+private const val AUTO_LANGUAGE = "auto"
+
+/** How long the phone's other voices may take to open before reading starts without them. */
+private const val OTHER_VOICES_MS = 3000L
+
+/**
+ * The language of [langs] that [text] is written in, told on the phone by Android's text
+ * classifier, else by its script; null when neither can tell. Blocks: not for the main thread.
+ */
+private fun detectLanguage(context: Context, text: String, langs: List<Locale>): Locale? {
+    val sample = text.take(600)
+    if (sample.isBlank()) return null
+    val ranked = runCatching {
+        val classifier = context.getSystemService(android.view.textclassifier.TextClassificationManager::class.java).textClassifier
+        val found = classifier.detectLanguage(android.view.textclassifier.TextLanguage.Request.Builder(sample).build())
+        (0 until found.localeHypothesisCount).map { i -> found.getLocale(i).let { it.language to found.getConfidenceScore(it) } }
+    }.getOrDefault(emptyList())
+    return pickLanguage(sample, ranked, langs)
+}
+
+/**
+ * The voice's language (one of [langs]) for [text], given the languages it may be in with how sure
+ * that is (0 to 1), best first. Not sure enough, or a language without a voice: Arabic is still
+ * known by its letters; anything else is null.
+ */
+internal fun pickLanguage(text: String, ranked: List<Pair<String, Float>>, langs: List<Locale>): Locale? {
+    fun voice(language: String) = langs.getOrNull(languageIndex(langs, Locale.forLanguageTag(language)))
+    val best = ranked.maxByOrNull { it.second }
+    if (best != null && best.second >= 0.5f) voice(best.first)?.let { return it }
+    val letters = text.count { it.isLetter() }
+    val arabic = text.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC && it.isLetter() }
+    return if (letters > 0 && arabic * 2 > letters) voice("ar") else null
 }
 
 private fun readClock(ms: Long): String {

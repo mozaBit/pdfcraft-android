@@ -454,6 +454,7 @@
     <string name="read_aloud_forward_15">Avancer de 15 secondes</string>
     <string name="read_aloud_voice">Voix</string>
     <string name="read_aloud_choose_language">Choisir la langue</string>
+    <string name="read_aloud_auto_language">Automatique</string>
     <string name="read_aloud_voice_settings">Réglages de la voix</string>
 
     <!-- Voice comments: recording -->

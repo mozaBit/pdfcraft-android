@@ -469,6 +469,7 @@
     <!-- Translator note: opens the choice of the language the voice reads in. -->
     <string name="read_aloud_voice">Stimme</string>
     <string name="read_aloud_choose_language">Sprache auswählen</string>
+    <string name="read_aloud_auto_language">Automatisch</string>
     <string name="read_aloud_voice_settings">Spracheinstellungen</string>
 
     <!-- Voice comments: recording -->
