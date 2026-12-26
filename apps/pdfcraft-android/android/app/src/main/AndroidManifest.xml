@@ -16,6 +16,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Read aloud: since Android 11 an app sees only the apps it asks for here; without this no
+         text-to-speech engine is found unless the system makes one visible to every app -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PdfcraftApplication"
         android:allowBackup="false"
