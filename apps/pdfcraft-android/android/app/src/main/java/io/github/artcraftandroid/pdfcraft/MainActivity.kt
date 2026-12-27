@@ -37,11 +37,11 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
     /** Browse: any PDF a document provider offers, opened with write access when it allows. */
-    private val pickPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::open) }
+    private val pickPdf = registerForActivityResult(PickDocument()) { uri -> uri?.let(vm::open) }
 
     private var pickKind = FilePickKind.Open
-    private val pickMany = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.onFilesPicked(pickKind, uris) }
-    private val pickOne = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> vm.onFilesPicked(pickKind, listOfNotNull(uri)) }
+    private val pickMany = registerForActivityResult(PickDocuments()) { uris -> vm.onFilesPicked(pickKind, uris) }
+    private val pickOne = registerForActivityResult(PickDocument()) { uri -> vm.onFilesPicked(pickKind, listOfNotNull(uri)) }
 
     private val saveCopy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri -> vm.copyTo(uri) }
     private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok -> vm.onScanPhoto(ok) }
