@@ -100,6 +100,16 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         (heapMb / 4).coerceIn(32, 192) * 1024 * 1024
     }
 
+    // Declared before the init block below: when the engine is already loaded (a second view model
+    // in the same process), that block reads trustedCerts on another thread while this constructor
+    // is still running, and a property declared further down would still be null there.
+
+    /** The digital IDs the reader added or made (lazy: the engine's start may need them first). */
+    val digitalIds by lazy { io.github.artcraftandroid.pdfcraft.engine.DigitalIds(app.filesDir) }
+
+    /** The signers the reader chose to trust, given to the engine when it starts. */
+    val trustedCerts by lazy { io.github.artcraftandroid.pdfcraft.engine.TrustedCertificates(app.filesDir) }
+
     init {
         viewModelScope.launch {
             application.engine.await().onSuccess { engine = it }.onFailure { engineProblem = it.userMessage }
@@ -1268,12 +1278,6 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     // ---- Digital signatures: signing with a digital ID, and what a document's signatures say ----
-
-    /** The digital IDs the reader added or made (lazy: the engine's start may need them first). */
-    val digitalIds by lazy { io.github.artcraftandroid.pdfcraft.engine.DigitalIds(app.filesDir) }
-
-    /** The signers the reader chose to trust, given to the engine when it starts. */
-    val trustedCerts by lazy { io.github.artcraftandroid.pdfcraft.engine.TrustedCertificates(app.filesDir) }
 
     /** The document a digital signature's box is being drawn on (Sign ▸ Sign with a digital ID). */
     var certPlacing by mutableStateOf<OpenDocument?>(null)
